@@ -1,0 +1,2 @@
+cobol-bank {{ .Chart.AppVersion }} installed in namespace {{ .Release.Namespace }}.
+Components are switched on per milestone in values.yaml (see docs/PLAN.md, M7).

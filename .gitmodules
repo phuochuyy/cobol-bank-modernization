@@ -1,0 +1,3 @@
+[submodule "legacy"]
+	path = legacy
+	url = https://github.com/phuochuyy/cobol-bank-batch.git

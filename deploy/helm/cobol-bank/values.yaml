@@ -1,0 +1,17 @@
+# Filled in during milestone M7 (see docs/PLAN.md).
+
+batch:
+  # EODBATCH CronJob: run-eod.sh from cobol-bank-batch
+  enabled: false
+  schedule: "0 22 * * 1-5"
+
+api:
+  enabled: false
+  replicas: 1
+
+postgres:
+  enabled: false
+
+storage:
+  # PVC shared by batch steps (data/ and work/)
+  size: 1Gi

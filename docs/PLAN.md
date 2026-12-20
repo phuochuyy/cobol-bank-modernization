@@ -1,122 +1,121 @@
-# Kế hoạch: cobol-bank-modernization
+# Plan: cobol-bank-modernization
 
-Hiện đại hóa hệ thống batch COBOL của dự án 1 (`cobol-bank-batch`) **mà không làm sai một con số**.
-Đây là **dự án 2/2** trong bộ portfolio.
+Modernize the COBOL batch system of project 1 (`cobol-bank-batch`) **without getting a single number wrong**.
+This is **project 2 of 2** in the portfolio.
 
-## 1. Mục tiêu
+## 1. Goals
 
-- Đọc được dữ liệu legacy: phân tích copybook, giải mã fixed-width, COMP-3, EBCDIC.
-- Mở hệ thống cũ ra bên ngoài qua REST API, trong khi COBOL vẫn là hệ thống gốc (system of record).
-- Viết lại một module (INTCALC) bằng Java và **chứng minh** cho ra kết quả giống hệt bằng chạy song song (parallel run).
-- Đóng gói và chạy toàn bộ trên Kubernetes: chạy trên máy bằng k3d, sau đó thử trên OpenShift.
-- Thời gian dự kiến: **6–7 tuần**. Bắt đầu M1 ngay (copybook đã cố định); M4 trở đi cần dự án 1 xong M4 (INTCALC).
+- Read the legacy data: parse copybooks and decode fixed-width, COMP-3 and EBCDIC records.
+- Open the old system up through a REST API, while COBOL stays the system of record.
+- Rewrite one module (INTCALC) in Java and **prove** it gives identical results with a parallel run.
+- Package and run everything on Kubernetes: locally with k3d, then on OpenShift.
+- Estimated time: **6–7 weeks**. M1 can start now (the copybooks are fixed); M4 onwards needs project 1 to finish its M4 (INTCALC).
 
-**Câu chuyện cho CV:** "Hiện đại hóa hệ thống batch COBOL: công cụ đọc copybook, REST API bọc logic COBOL, viết lại module tính lãi bằng Java và chứng minh tương đương từng byte trên hàng chục nghìn bản ghi, triển khai batch dạng Kubernetes Job bằng Helm."
+**One-line summary:** "Modernized a COBOL batch system: a copybook reader, a REST API that wraps the COBOL logic, a Java rewrite of the interest module proven byte-for-byte equivalent on tens of thousands of records, and the batch deployed as a Kubernetes Job with Helm."
 
-## 2. Kiến trúc mục tiêu
+## 2. Target architecture
 
 ```
                  ┌──────────────── Kubernetes (k3d / OpenShift) ─────────────────┐
                  │                                                               │
  client ──HTTP──►│ API (FastAPI) ──ctypes──► COBOL module VALIDTXN (libcob)      │
                  │     │   ▲                                                     │
-                 │     │   └── đọc ── Postgres (read model, nạp lại mỗi đêm)     │
-                 │     └── ghi giao dịch mới ──► pending_txn ──export──► TXNIN    │
+                 │     │   └── reads ── Postgres (read model, reloaded nightly)  │
+                 │     └── writes new txns ──► pending_txn ──export──► TXNIN     │
                  │                                                               │
-                 │ CronJob EODBATCH: COBOL batch (dự án 1) ── PVC: data/, work/   │
-                 │     └── sau batch: unload master ─► nạp Postgres              │
+                 │ CronJob EODBATCH: COBOL batch (project 1) ── PVC: data/, work/│
+                 │     └── after the batch: unload master ─► load Postgres       │
                  │                                                               │
-                 │ parallel-run Job: INTCALC (COBOL) ⇄ InterestCalculator (Java)  │
+                 │ parallel-run Job: INTCALC (COBOL) ⇄ InterestCalculator (Java) │
                  └───────────────────────────────────────────────────────────────┘
 ```
 
-Nguyên tắc: **COBOL vẫn là nguồn dữ liệu gốc.** Postgres chỉ là bản đọc (read model). Giao dịch mới từ API được xếp hàng và đưa vào batch đêm, giống cách ngân hàng thật làm theo mô hình strangler (thay dần từng phần).
+Principle: **COBOL stays the source of truth.** Postgres is only a read model. New transactions from the API are queued and fed into the nightly batch, the way real banks replace systems piece by piece with the strangler pattern.
 
-## 3. Công nghệ
+## 3. Technology
 
-| Phần | Lựa chọn |
-|------|----------|
-| Copybook parser, API, parallel-run | Python 3.12+, FastAPI, pytest, Hypothesis |
-| Cơ sở dữ liệu | PostgreSQL 17 |
-| Viết lại module | Java 21, Maven, JUnit 5, `BigDecimal` với `RoundingMode.HALF_EVEN` |
-| Container | Docker, Docker Compose (chạy trên máy) |
-| Triển khai | Kubernetes: k3d trên máy, Helm chart, thử trên OpenShift Developer Sandbox |
-| Giám sát | Prometheus, Grafana |
+| Part | Choice |
+|------|--------|
+| Copybook parser, API, parallel run | Python 3.12+, FastAPI, pytest, Hypothesis |
+| Database | PostgreSQL 17 |
+| Module rewrite | Java 21, Maven, JUnit 5, `BigDecimal` with `RoundingMode.HALF_EVEN` |
+| Containers | Docker, Docker Compose (local) |
+| Deployment | Kubernetes: k3d locally, Helm chart, tested on the OpenShift Developer Sandbox |
+| Monitoring | Prometheus, Grafana |
 | CI | GitHub Actions |
 
-## 4. Các mốc (milestones)
+## 4. Milestones
 
-### M0. Khung dự án (đã xong)
-Cấu trúc thư mục, Python package, Helm chart rỗng, CI.
+### M0. Project skeleton (done)
+Folder layout, Python package, empty Helm chart, CI.
 
-### M1. Copybook parser (tuần 1–2)
-- Phân tích copybook của dự án 1 thành danh sách field: tên, level, offset, độ dài, kiểu.
-- Hỗ trợ: `PIC X`, `PIC 9`, `S`, `V`, `COMP-3`, `SIGN LEADING SEPARATE`, `REDEFINES`, `OCCURS`, `FILLER`, level 88.
-- Giải mã bản ghi thành `dict` với `Decimal`. Hỗ trợ cả ASCII và EBCDIC (code page 037).
+### M1. Copybook parser (weeks 1–2)
+- Parse the project 1 copybooks into a list of fields: name, level, offset, length, type.
+- Support `PIC X`, `PIC 9`, `S`, `V`, `COMP-3`, `SIGN LEADING SEPARATE`, `REDEFINES`, `OCCURS`, `FILLER` and level 88.
+- Decode records into a `dict` with `Decimal` values, in both ASCII and EBCDIC (code page 037).
 - CLI: `bankmod copybook show ACCTREC.cpy`, `bankmod convert --copybook ... --in ... --out x.jsonl`.
-- **Xong khi:** độ dài tính ra khớp với chú thích trong copybook (ACCTIN 77, ACCTREC 75, TXNREC 53, REJREC 97); test giải mã COMP-3 cho số âm, số 0, số lớn nhất.
+- **Done when:** the computed lengths match the copybook comments (ACCTIN 77, ACCTREC 75, TXNREC 53, REJREC 97), and COMP-3 decoding is tested for negative numbers, zero and the maximum value.
 
-### M2. Di chuyển dữ liệu sang Postgres (tuần 2)
-- Thêm chương trình COBOL `ACCTUNLD` (trong `cobol/`): đọc master indexed, ghi ra file tuần tự độ dài cố định. Đây là cách làm thật trên mainframe: unload VSAM trước khi chuyển dữ liệu.
-- Sinh schema SQL từ copybook, nạp dữ liệu, rồi **đối soát**: số bản ghi và tổng số dư phải khớp.
-- **Xong khi:** `bankmod migrate` chạy lại nhiều lần vẫn cho cùng kết quả, và lệnh đối soát báo khớp.
+### M2. Data migration to Postgres (week 2)
+- Add the COBOL program `ACCTUNLD` (in `cobol/`): it reads the indexed master and writes a fixed-length sequential file. This is how it is done on a real mainframe: unload VSAM before moving the data.
+- Generate the SQL schema from the copybook, load the data, then **reconcile**: record counts and total balances must match.
+- **Done when:** `bankmod migrate` gives the same result when run repeatedly, and the reconciliation command reports a match.
 
-### M3. REST API (tuần 3)
-- `GET /accounts/{id}`, `GET /branches/{code}/accounts`: đọc từ Postgres.
-- `POST /transactions`: kiểm tra bằng **chính logic COBOL**. Dùng chương trình con `VALIDTXN` của dự án 1 (chứa quy tắc R001–R005, TXNVALID cũng gọi nó), build thành shared library (`cobc -m`), gọi từ Python qua `ctypes`. Giao dịch hợp lệ vào bảng `pending_txn`, mỗi đêm export ra file TXNIN.
-- OpenAPI docs, test API bằng pytest.
-- **Xong khi:** cùng một giao dịch lỗi bị từ chối với cùng mã lý do ở API và ở batch.
+### M3. REST API (week 3)
+- `GET /accounts/{id}` and `GET /branches/{code}/accounts`, read from Postgres.
+- `POST /transactions`, validated by **the COBOL logic itself**: the `VALIDTXN` subprogram from project 1 (rules R001–R005, also called by TXNVALID) is built as a shared library (`cobc -m`) and called from Python through `ctypes`. Valid transactions go into the `pending_txn` table and are exported to a TXNIN file every night.
+- OpenAPI docs and API tests with pytest.
+- **Done when:** the same invalid transaction is rejected with the same reason code by the API and by the batch.
 
-### M4. Viết lại INTCALC bằng Java (tuần 4)
-- Maven project trong `rewrite-java/`: đọc file unload (tự giải mã COMP-3), tính lãi theo mục 3.3 trong PLAN của dự án 1, ghi kết quả cùng định dạng.
-- Dùng `BigDecimal`, không bao giờ dùng `double`.
-- **Xong khi:** JUnit test cho các trường hợp làm tròn đúng .5, số dư âm, số 0, tài khoản không phải tiết kiệm.
+### M4. INTCALC rewrite in Java (week 4)
+- Maven project in `rewrite-java/`: read the unload file (with its own COMP-3 decoding), compute interest as in section 3.3 of the project 1 PLAN, and write the result in the same format.
+- Use `BigDecimal`, never `double`.
+- **Done when:** JUnit tests cover rounding at exactly .5, negative balances, zero, and non-savings accounts.
 
-### M5. Parallel run: chứng minh tương đương (tuần 4–5)
-- Bộ chạy (`src/bankmod/parallel_run/`) sinh dữ liệu, chạy INTCALC COBOL và bản Java trên cùng đầu vào, so sánh từng byte, báo cáo chỗ khác nhau theo từng field (dùng copybook parser).
-- Dùng Hypothesis để sinh trường hợp biên. Chạy ít nhất 50.000 tài khoản.
-- Cố tình gây lỗi một lần (ví dụ đổi sang `HALF_UP`) và ghi lại việc bộ so sánh bắt được lỗi.
-- **Xong khi:** CI chạy parallel run trên mỗi commit, kết quả 0 khác biệt.
+### M5. Parallel run: prove equivalence (weeks 4–5)
+- The runner (`src/bankmod/parallel_run/`) generates data, runs the COBOL INTCALC and the Java version on the same input, compares them byte by byte, and reports each difference by field (using the copybook parser).
+- Use Hypothesis to generate edge cases. Run at least 50,000 accounts.
+- Break it on purpose once (for example, switch to `HALF_UP`) and record that the comparison caught it.
+- **Done when:** CI runs the parallel run on every commit with 0 differences.
 
-### M6. Container (tuần 5)
-- Image cho: COBOL batch (chỉ cần runtime libcob), API, Java. Multi-stage build, chạy bằng user không phải root.
-- `docker compose up` dựng toàn bộ trên máy.
+### M6. Containers (week 5)
+- Images for the COBOL batch (libcob runtime only), the API and the Java module. Multi-stage builds, running as a non-root user.
+- `docker compose up` starts everything locally.
 
-### M7. Kubernetes với Helm (tuần 5–6)
-- Cụm k3d trên máy.
+### M7. Kubernetes with Helm (weeks 5–6)
+- A local k3d cluster.
 - Helm chart `deploy/helm/cobol-bank/`:
-  - CronJob EODBATCH, chạy `run-eod.sh` của dự án 1.
-  - PersistentVolumeClaim cho `data/` và `work/`.
+  - CronJob EODBATCH, running `run-eod.sh` from project 1.
+  - PersistentVolumeClaim for `data/` and `work/`.
   - API: Deployment, Service, Ingress.
   - Postgres: StatefulSet.
-  - Cấu hình qua ConfigMap, mật khẩu qua Secret.
-  - Job parallel-run.
-- Tài liệu so sánh JCL với Kubernetes: JOB ↔ Job, DD ↔ volume và env, COND ↔ cách xử lý exit code, scheduler ↔ CronJob.
-- Nâng cao (nếu còn thời gian): mỗi step một pod bằng Argo Workflows, điều kiện chạy giống `COND`.
-- **Xong khi:** `helm install` trên cụm k3d mới chạy được job và gọi được API.
+  - Configuration through a ConfigMap, passwords through a Secret.
+  - Parallel-run Job.
+- A document mapping JCL to Kubernetes: JOB ↔ Job, DD ↔ volumes and env, COND ↔ exit-code handling, scheduler ↔ CronJob.
+- Stretch goal: one pod per step with Argo Workflows, with run conditions like `COND`.
+- **Done when:** `helm install` on a fresh k3d cluster runs the job and serves the API.
 
-### M8. OpenShift (tuần 6)
-- Triển khai chart lên OpenShift Developer Sandbox. Kiểm tra lại điều kiện sử dụng trước khi bắt đầu.
-- Xử lý khác biệt: container chạy với UID ngẫu nhiên (SCC), dùng Route thay cho Ingress.
-- Ghi lại trong `docs/openshift-notes.md`.
+### M8. OpenShift (week 6)
+- Deploy the chart to the OpenShift Developer Sandbox. Check its terms of use before starting.
+- Handle the differences: containers run with a random UID (SCC), and Routes replace Ingress.
+- Write it up in `docs/openshift-notes.md`.
 
-### M9. Giám sát (tuần 6–7)
-- API xuất metrics Prometheus. Batch đẩy thời gian chạy, số reject và RC của từng step.
-- Một dashboard Grafana, kèm ảnh chụp trong README.
+### M9. Monitoring (weeks 6–7)
+- The API exposes Prometheus metrics. The batch pushes run time, reject counts and the return code of each step.
+- One Grafana dashboard, with a screenshot in the README.
 
-### M10. Hoàn thiện để đưa vào CV (tuần 7)
-- Ghi các quyết định quan trọng thành ADR trong `docs/adr/`, ví dụ: vì sao COBOL vẫn là hệ thống gốc, vì sao chọn Kubernetes Job thay vì serverless cho batch.
-- README có sơ đồ, demo trong 3 lệnh, kết quả parallel run.
-- Viết một bài blog: "Viết lại COBOL mà không sai một xu".
-- Gắn tag `v1.0`, chuyển repo sang public.
+### M10. Final polish (week 7)
+- Record the key decisions as ADRs in `docs/adr/`, for example why COBOL stays the system of record, and why a Kubernetes Job rather than serverless for the batch.
+- README with a diagram, a 3-command demo and the parallel-run results.
+- Write a blog post: "Rewriting COBOL without losing a cent".
 
-## 5. Ngoài phạm vi
+## 5. Out of scope
 
-- Tự động dịch toàn bộ COBOL sang Java bằng công cụ: dự án này chứng minh *cách kiểm chứng*, không phải dịch hàng loạt.
-- Cloud có tính phí (AWS, Azure, GCP).
+- Automatic translation of all the COBOL to Java with a tool: this project shows *how to verify*, not mass translation.
+- Paid cloud providers (AWS, Azure, GCP).
 
-## 6. Liên kết với dự án 1
+## 6. Link with project 1
 
-- Dự án 1 được gắn vào thư mục `legacy/` dưới dạng git submodule. Cập nhật bằng `git submodule update --remote legacy`.
-- Copybook và quy tắc nghiệp vụ trong `legacy/docs/PLAN.md` là hợp đồng giữa hai dự án. Không sửa chúng ở đây; sửa ở dự án 1 rồi cập nhật submodule.
-- `VALIDTXN` nằm ở dự án 1 vì batch và API phải dùng chung một bộ quy tắc. Chương trình COBOL chỉ phục vụ hiện đại hóa (như `ACCTUNLD`) nằm trong `cobol/` của dự án này.
+- Project 1 is mounted in `legacy/` as a git submodule. Update it with `git submodule update --remote legacy`.
+- The copybooks and business rules in `legacy/docs/PLAN.md` are the contract between the two projects. Do not change them here: change them in project 1, then update the submodule.
+- `VALIDTXN` lives in project 1 because the batch and the API must share one set of rules. COBOL programs used only for modernization (such as `ACCTUNLD`) live in `cobol/` in this project.

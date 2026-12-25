@@ -2,18 +2,23 @@
 
 Modernizing a COBOL bank batch system without changing a single number.
 
-Status: early stage. The project skeleton is in place; the milestones are in [docs/PLAN.md](docs/PLAN.md).
+Status: early stage. The copybook parser (M1) is done; the milestones are in [docs/PLAN.md](docs/PLAN.md).
 
 The legacy system is [cobol-bank-batch](https://github.com/phuochuyy/cobol-bank-batch), an end-of-day bank batch in COBOL, included here as the `legacy/` submodule.
 
 ## Features
 
+Done:
+
+- Copybook parser and record codec: offsets and lengths from the COBOL source, `COMP-3`, signs and EBCDIC decoded to exact `Decimal` values. The tests compare it with records that GnuCOBOL wrote
+
 Planned:
 
-- Copybook parser that decodes fixed-width, `COMP-3` and EBCDIC records and migrates them to PostgreSQL, with reconciliation
-- FastAPI service that validates transactions by calling the same COBOL validation module through `ctypes`, while the COBOL batch stays the system of record
-- Java rewrite of the interest calculation (`BigDecimal`, `HALF_EVEN`), with a parallel-run harness that proves byte-for-byte equivalence with the COBOL original
-- Helm chart that runs the batch as a Kubernetes CronJob, plus the API and Postgres, on k3d and OpenShift
+- PostgreSQL read model that switches to the next business day in one transaction, while requests are served
+- FastAPI service that validates transactions with the COBOL module `VALIDTXN` in the same process, with idempotent requests
+- Nightly hand-off to the COBOL batch and back: every transaction is posted or rejected exactly once, also after a crash
+- Java rewrite of the interest calculation behind a switch (`cobol`, `shadow`, `java`), proven byte-for-byte equivalent
+- Web console, Docker Compose demo and a Helm chart
 
 ## Tech stack
 
@@ -30,7 +35,18 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
+## Usage
+
+```bash
+bankmod copybook show legacy/copybooks/ACCTREC.cpy     # fields with offset, length and type
+bankmod convert --copybook legacy/copybooks/ACCTIN.cpy --in legacy/data/accounts.txt --out accounts.jsonl
+```
+
+`--encoding ebcdic` reads code page 037, `--format fixed` reads records without line ends.
+
 ## Running tests
+
+The codec tests compile a COBOL program and are skipped without GnuCOBOL (`sudo apt install gnucobol3`).
 
 ```bash
 pytest

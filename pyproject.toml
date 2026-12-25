@@ -13,6 +13,9 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest>=8", "hypothesis>=6", "ruff>=0.6"]
 
+[project.scripts]
+bankmod = "bankmod.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
@@ -22,3 +25,4 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["legacy"]  # project 1 has its own rules

@@ -81,7 +81,7 @@ Folder layout, Python package, empty Helm chart, CI.
   `REPRO`), download it in **binary**, and compare it with the text unload of the same master. Until then EBCDIC is
   tested only with bytes from the code page table.
 
-### M2. Accounts in PostgreSQL, always readable
+### M2. Accounts in PostgreSQL, always readable (done)
 - COBOL program `ACCTUNLD` (`cobol/`): reads the indexed master and writes fixed-length ACCTREC records, `COMP-3`
   included. The codec of M1 decodes them. (ACCTDUMP of project 1 writes text and drops `ACCT-LAST-TXN-DATE`.)
 - Tables: `snapshot` (business date, state), `account` (one row per account and snapshot), `journal`.
@@ -90,6 +90,21 @@ Folder layout, Python package, empty Helm chart, CI.
 - **Done when:** a reader that polls during a load never sees a total that is not one of the two closing balances; a
   load that is killed or does not match the closing balance changes nothing for readers; loading twice gives the same
   rows.
+- Decided while building it:
+  - Readers use two views, `current_account` and `posted_journal`. A view finds the snapshot and its rows in one
+    statement; two statements could meet two different days.
+  - The journal rows belong to a snapshot too, so accounts and movements switch together. The snapshots of earlier days
+    stay as history; loading a day again replaces its snapshot.
+  - Only the last day in DAYCTL can be loaded, and only when it is closed: the master has no older state. DAYCTL is read
+    again before the switch, to notice a batch that started during the load.
+  - The journal has no closing total in DAYCTL. Instead, the last movement of every account must leave the balance that
+    the master has. This finds a journal that is cut off or belongs to another run.
+  - If a day was never loaded, the next one loads with a warning: its movements are missing in the history. The night
+    (M4) must therefore load a day before it opens the next one.
+  - No rule of the batch checks `TXN-TIME`, or that the opening date of an account is in the calendar. Such a value is
+    loaded as null instead of stopping the load.
+  - The kill tests stop the load with a database lock at a known point and send SIGKILL there, so the program needs no
+    code for its tests.
 
 ### M3. The API by day
 - `GET /accounts/{id}`: the booked balance (from the batch), the pending transactions, and the expected balance.

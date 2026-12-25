@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import psycopg
+
+from bankmod import db, load
 from bankmod.copybook import codec, files, parser
 from bankmod.copybook.model import CopybookError, Field, Kind
 
@@ -42,10 +47,30 @@ def main(argv: list[str] | None = None) -> int:
     )
     convert.set_defaults(run=_convert)
 
+    database = commands.add_parser("db", help="work with the database in DATABASE_URL")
+    actions = database.add_subparsers(required=True, metavar="ACTION")
+    init = actions.add_parser("init", help="create the tables and views that do not exist yet")
+    init.set_defaults(run=_db_init)
+
+    load_day = commands.add_parser(
+        "load", help="load the accounts and the journal of the last closed business day"
+    )
+    load_day.add_argument("date", type=_business_date, metavar="YYYYMMDD")
+    for option, variable, default, text in (
+        ("--work-dir", "WORK_DIR", "work", "work directory of the batch"),
+        ("--programs", "BANKMOD_BIN", "bin", "directory of acctunld"),
+        ("--copybooks", "BANKMOD_COPYBOOKS", "legacy/copybooks", "directory of the copybooks"),
+    ):
+        load_day.add_argument(
+            option, type=Path, default=os.environ.get(variable, default),
+            help=f"{text} (default: ${variable} or {default})",
+        )
+    load_day.set_defaults(run=_load)
+
     args = top.parse_args(argv)
     try:
         return args.run(args)
-    except (CopybookError, OSError, ValueError) as error:
+    except (CopybookError, OSError, ValueError, psycopg.Error) as error:
         print(f"bankmod: {error}", file=sys.stderr)
         return 1
 
@@ -104,6 +129,31 @@ def _convert(args: argparse.Namespace) -> int:
             target.write(json.dumps(values, default=_json, ensure_ascii=False) + "\n")
     partial.replace(args.out)
     print(f"{count} records converted" + (f", {bad} bad fields set to null" if bad else ""))
+    return 0
+
+
+def _business_date(text: str) -> date:
+    # strptime alone would also take 2026121 as a date
+    if len(text) != 8 or not text.isdigit():
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date like 20261214")
+    try:
+        return datetime.strptime(text, "%Y%m%d").date()
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _db_init(args: argparse.Namespace) -> int:
+    with db.connect("db init") as conn:
+        db.init(conn)
+    print("the database is ready")
+    return 0
+
+
+def _load(args: argparse.Namespace) -> int:
+    paths = load.Paths(args.work_dir, args.programs, args.copybooks)
+    with db.connect("load") as conn:
+        closing = load.load(conn, args.date, paths)
+    print(f"{args.date} loaded: {closing.count} accounts, closing balance {closing.balance}")
     return 0
 
 

@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 from decimal import Decimal
 from pathlib import Path
@@ -129,11 +128,7 @@ NUMBERS += [sign * (10**8 + d) for sign in (1, -1) for d in range(10)]  # every 
 
 
 @pytest.fixture(scope="session")
-def cobol_output(tmp_path_factory):
-    if not shutil.which("cobc"):
-        if os.environ.get("CI"):
-            pytest.fail("CI must run the tests against GnuCOBOL")
-        pytest.skip("GnuCOBOL is not installed")
+def cobol_output(tmp_path_factory, cobc):
     work = tmp_path_factory.mktemp("cobol")
     source = ROOT / "tests" / "cobol"
     subprocess.run(
